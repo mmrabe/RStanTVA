@@ -6,4 +6,7 @@
 ^README\.Rmd$
 .github
 ^man/cache/
-_cache/fits
+^vignettes/auxiliary/(local|recovery/fits)($|/)
+^vignettes/tva_data1_[0-9]{6}_[0-9]{2}\.[0-9]{2}\.[0-9]{2}\.dat$
+^vignettes/tva_model1_[0-9]{6}_[0-9]{2}\.[0-9]{2}\.[0-9]{2}\.stan$
+^vignettes/tva_(mle|bayes)_fit1_[0-9]{6}_[0-9]{2}\.[0-9]{2}\.[0-9]{2}\.rds$
