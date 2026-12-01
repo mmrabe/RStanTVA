@@ -32,8 +32,10 @@ Suggests:
     cmdstanr,
     knitr,
     rmarkdown,
-    ggplot2
+    ggplot2,
+    testthat (>= 3.0.0)
 Additional_repositories: https://stan-dev.r-universe.dev
 LazyData: true
 VignetteBuilder: knitr
 Config/roxygen2/version: 8.1.0
+Config/testthat/edition: 3

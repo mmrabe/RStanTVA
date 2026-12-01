@@ -71,7 +71,7 @@ brms::prior
 #' path
 #'@export
 stantva_path <- function() {
-  file.path(find.package(packageName()), "StanTVA")
+  system.file("StanTVA", package = packageName(), mustWork = TRUE)
 }
 
 #' @title Read TVA data
