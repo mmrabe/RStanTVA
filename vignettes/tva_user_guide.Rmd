@@ -173,15 +173,20 @@ For each trial, the following information is specified in five columns:
 
 ## Initiation
 
-First, the RStanTVA library is loaded along with other libraries to be
-used. Here we include `tidyverse` for data wrangling and plotting data
-and model fits.
+First, load RStanTVA and the packages used to wrangle data, plot model
+fits, and format the results.
 
 ```{r}
 library(RStanTVA)
-library(tidyverse)
-library(latex2exp)
+library(dplyr)
+library(forcats)
+library(ggplot2)
 library(knitr)
+library(latex2exp)
+library(purrr)
+library(stringr)
+library(tibble)
+library(tidyr)
 ```
 
 Function output in Rmarkdown of tva_data tibble.

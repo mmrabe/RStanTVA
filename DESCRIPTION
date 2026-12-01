@@ -30,9 +30,12 @@ Imports:
     reformulas
 Suggests:
     cmdstanr,
+    forcats,
     knitr,
+    latex2exp,
+    purrr,
     rmarkdown,
-    ggplot2,
+    stringr,
     testthat (>= 3.0.0)
 Additional_repositories: https://stan-dev.r-universe.dev
 LazyData: true
