@@ -19,13 +19,16 @@ permissions:
 
 jobs:
   build:
-    runs-on: windows-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       matrix:
+        os: [ubuntu-latest, windows-latest]
         r-version: ['latest']
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - name: Set up Pandoc
         uses: r-lib/actions/setup-pandoc@v2
         with:
