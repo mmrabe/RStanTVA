@@ -11,10 +11,10 @@ tva_processing_rates(tva_data, tva_model, tva_fit)
 
 \item{tva_model}{TVA model object.}
 
-\item{tva_fit}{Fitted TVA model parameters.}
+\item{tva_fit}{Point estimates returned by \code{optimizing()} with \code{as_vector = TRUE} (the default). Posterior fits are not supported.}
 }
 \value{
-A matrix of processing rates.
+A matrix of processing rates for shown items in display order, padded with \code{NA} for shorter trials.
 }
 \description{
 Computes processing rates \code{v} for given stimulus (\code{S}), distractor (\code{D}),

@@ -7,13 +7,14 @@
 tva_predict_score_by_list(Tlist, tva_data, tva_model, tva_fit)
 }
 \arguments{
-\item{Tlist}{A list of lists of exposure durations}
+\item{Tlist}{A list indexed by condition, with numeric exposure durations
+(optionally nested in lists). Use \code{NULL} or an empty vector to skip a condition.}
 
 \item{tva_data}{TVA data for which to calculate the processing rates.}
 
 \item{tva_model}{TVA model object.}
 
-\item{tva_fit}{Fitted TVA model parameters.}
+\item{tva_fit}{Point estimates returned by \code{optimizing()} with \code{as_vector = TRUE} (the default). Posterior fits are not supported.}
 }
 \value{
 Predicted scores as a data frame

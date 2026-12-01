@@ -17,7 +17,7 @@ tva_score_prob(
 
 \item{tva_model}{TVA model object.}
 
-\item{tva_fit}{Fitted TVA model parameters.}
+\item{tva_fit}{Point estimates returned by \code{optimizing()} with \code{as_vector = TRUE} (the default). Posterior fits are not supported.}
 
 \item{score}{Integer vector of scores.}
 

@@ -11,15 +11,16 @@ tva_response_prob(tva_data, tva_model, tva_fit, log_p = FALSE)
 
 \item{tva_model}{TVA model object.}
 
-\item{tva_fit}{Fitted TVA model parameters.}
+\item{tva_fit}{Point estimates returned by \code{optimizing()} with \code{as_vector = TRUE} (the default). Posterior fits are not supported.}
 
 \item{log_p}{Logical; return log-probabilities if TRUE.}
-
-\item{R}{Integer matrix of responses.}
 }
 \value{
 Numeric vector of probabilities.
 }
 \description{
 Computes the probability of a response pattern \code{R}.
+}
+\details{
+The observed response patterns are read from the matrix column \code{tva_data$R}.
 }

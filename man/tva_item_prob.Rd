@@ -17,9 +17,9 @@ tva_item_prob(
 
 \item{tva_model}{TVA model object.}
 
-\item{tva_fit}{Fitted TVA model parameters.}
+\item{tva_fit}{Point estimates returned by \code{optimizing()} with \code{as_vector = TRUE} (the default). Posterior fits are not supported.}
 
-\item{item}{Items to evaluate.}
+\item{item}{Integer location indices to evaluate.}
 
 \item{log_p}{Logical; return log-probabilities if TRUE.}
 }
@@ -27,5 +27,8 @@ tva_item_prob(
 Matrix of probabilities.
 }
 \description{
-Computes probability of correctly reporting each item.
+Computes the marginal probability of reporting each requested target location,
+summing over all possible target response patterns. Unshown items and
+distractors have probability zero. No observed responses are needed.
+The number of response patterns grows exponentially with the number of targets.
 }

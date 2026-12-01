@@ -758,27 +758,6 @@ stantva_code <- function(
     )
     l_data <- union(c("S","R","T","nS"), v_data)
     l_pars <- c(v_pars, if(!is.null(parameters$t0))"t0",Filter(function(p) any(c("t0","K") %in% parameters[[p]]$class), names(parameters)))
-    l_body <- c(
-      sprintf("vector[nS] v = calculate_v(%s);", paste(c(datsig(names_back = v_data, types = FALSE), parsig(v_pars, types = FALSE)), collapse=", ")),
-      sprintf("log_lik = tva_wr_log(R, S, %s, %s, %s, v);", if(is.null(parameters$t0)) "T" else "T - t0", t0_args, K_args)
-    )
-    p_data <- setdiff(l_data, "R")
-    p_pars <- l_pars
-    p_body <- c(
-      sprintf("vector[%d] p;", locations+1),
-      sprintf("for(i in 0:%d) {", locations-1L),
-      sprintf("\tvector[nS] v = calculate_v(%s);", paste(c(datsig(names_back = v_data, types = FALSE), parsig(v_pars, types = FALSE)), collapse=", ")),
-      sprintf("\tp[i+1] = exp(tva_wr_score_log(i, S, %s, %s, %s, v));", if(is.null(parameters$t0)) "T" else "T - t0", t0_args, K_args),
-      "}",
-      sprintf("p[%d] = 1.0 - sum(p[:%d]);", locations+1, locations),
-      "return p;"
-    )
-    s_data <- p_data
-    s_pars <- p_pars
-    s_body <- c(
-      sprintf("vector[nS] v = calculate_v(%s);", paste(c(datsig(names_back = v_data, types = FALSE), parsig(v_pars, types = FALSE)), collapse=", ")),
-      sprintf("return tva_wr_rng(S, %s, %s, %s, v);", if(is.null(parameters$t0)) "T" else "T - t0", t0_args, K_args)
-    )
   } else if(task == "pr") {
     v_data <- c("nS","S","D")
     v_pars <- c(w_pars,s_pars,"alpha")
@@ -796,37 +775,11 @@ stantva_code <- function(
     add_param(name = "alpha", type = "real<lower=machine_precision()>", ctype = "real", rtype="real", prior = ~lognormal(-0.4,0.6))
     l_data <- union(c("S","D","R","T"), v_data)
     l_pars <- c(v_pars,if(!is.null(parameters$t0))"t0",Filter(function(p) any(c("t0","K") %in% parameters[[p]]$class), names(parameters)))
-    l_body <- c(
-      sprintf("vector[nS] v = calculate_v(%s);", paste(c(datsig(names_back = v_data, types = FALSE), parsig(v_pars, types = FALSE)), collapse=", ")),
-      sprintf("log_lik = tva_pr_log(R, S, D, %s, %s, %s, v);", if(is.null(parameters$t0)) "T" else "T - t0", t0_args, K_args)
-    )
-    p_data <- setdiff(l_data, "R")
-    p_pars <- l_pars
-    p_body <- c(
-      sprintf("vector[%d] p;", locations+1),
-      sprintf("for(i in 0:%d) {", locations-1),
-      sprintf("\tvector[nS] v = calculate_v(%s);", paste(c(datsig(names_back = v_data, types = FALSE), parsig(v_pars, types = FALSE)), collapse=", ")),
-      sprintf("\tp[i+1] = exp(tva_pr_score_log(i, S, D, %s, %s, %s, v));", if(is.null(parameters$t0)) "T" else "T - t0", t0_args, K_args),
-      "}",
-      sprintf("p[%d] = 1.0 - sum(p[:%d]);", locations+1, locations),
-      "return p;"
-    )
-    s_data <- p_data
-    s_pars <- p_pars
-    s_body <- c(
-      sprintf("vector[nS] v = calculate_v(%s);", paste(c(datsig(names_back = v_data, types = FALSE), parsig(v_pars, types = FALSE)), collapse=", ")),
-      sprintf("return tva_pr_rng(S, D, %s, %s, %s, v);", if(is.null(parameters$t0)) "T" else "T - t0", t0_args, K_args)
-    )
   }
 
-  if(isTRUE(debug_neginf_loglik)) {
-    l_data <- c(l_data, "trial_no")
-    add_data(name = "trial_no", class="x_i", type = "array[N] int", ctype="int", rtype="int", dim = 1, transformed = TRUE)
-    add_code(
-      "transformed data",
-      "trial_no = linspaced_int_array(N, 1, N);"
-    )
-  }
+  trial_rates <- sprintf("vector[nS] v = calculate_v(%s);", paste(c(datsig(names_back = v_data, types = FALSE), parsig(v_pars, types = FALSE)), collapse = ", "))
+  trial_args <- paste(c("S", if(task == "pr") "D", if(is.null(parameters$t0)) "T" else "T - t0", t0_args, K_args, "v"), collapse = ", ")
+  l_body <- c(trial_rates, sprintf("log_lik = tva_%s_log(R, %s);", task, trial_args))
 
   add_code(
     "functions",
@@ -864,7 +817,7 @@ stantva_code <- function(
 
 
   if(nrow(hierarchical_config) > 0L) {
-    all_params <- hierarchical_config %>% rename(name = .data$param) %>% mutate(dim = vapply(name, function(x) if(!is.null(parameters[[x]]$dim)) as.integer(parameters[[x]]$dim) else 1L, integer(1)), fdim = vapply(name, function(x) if(grepl("^simplex", parameters[[x]]$type)) as.integer(parameters[[x]]$dim)-1L else if(!is.null(parameters[[x]]$dim)) as.integer(parameters[[x]]$dim) else 1L, integer(1)))
+    all_params <- hierarchical_config %>% rename(name = "param") %>% mutate(dim = vapply(name, function(x) if(!is.null(parameters[[x]]$dim)) as.integer(parameters[[x]]$dim) else 1L, integer(1)), fdim = vapply(name, function(x) if(grepl("^simplex", parameters[[x]]$type)) as.integer(parameters[[x]]$dim)-1L else if(!is.null(parameters[[x]]$dim)) as.integer(parameters[[x]]$dim) else 1L, integer(1)))
     for(i in seq_len(nrow(all_params))) {
       if(all_params$dim[i] > 1L) {
         is_custom <- !is.null(all_params$random[[i]]$custom) && all_params$random[[i]]$custom
@@ -1049,10 +1002,19 @@ stantva_code <- function(
 
 
 
+  predict_sig <- paste(c(datsig(names_back = setdiff(l_data, "R")), parsig(l_pars)), collapse = ", ")
   add_code(
     "functions",
     paste0("real log_lik_single(",paste(c(datsig(names_back = l_data), parsig(l_pars)), collapse = ", "),") {"),
     paste0("\t", c("real log_lik;", l_body, if(isTRUE(debug_neginf_loglik)) sprintf("if(log_lik == negative_infinity()) print(\"logLik(%s|%s) = -inf !\");", paste0(sprintf("%1$s=\",%1$s,\"",datsig(names_back = l_data, types = FALSE)),collapse=","), paste0(sprintf("%1$s=\",%1$s,\"",parsig(l_pars, types = FALSE)),collapse=",")), "return log_lik;")),
+    "}",
+    sprintf("real score_log_single(data int score, %s) {", predict_sig),
+    paste0("\t", trial_rates),
+    sprintf("\treturn tva_%s_score_log(score, %s);", task, trial_args),
+    "}",
+    sprintf("array[] int response_single_rng(%s) {", predict_sig),
+    paste0("\t", trial_rates),
+    sprintf("\treturn tva_%s_rng(%s);", task, trial_args),
     "}"
   )
 
@@ -1619,8 +1581,8 @@ setMethod("optimizing", c(object = "stantvamodel"), function(object, data, init,
   pdata <- prepare_data(data, object)
   pars <- NULL
   include <- TRUE
-  r <- callNextMethod(object, pdata, init = if(missing(init)) init_sampler(object, pdata, seed) else init, seed = seed)
-  if(!is.null(r$par)) {
+  r <- callNextMethod(object, pdata, init = if(missing(init)) init_sampler(object, pdata, seed) else init, seed = seed, ...)
+  if(is.numeric(r$par)) {
     original_names <- names(r$par)
     keep <- !grepl("^(theta|phi)\\[|^r_", original_names)
     r$par <- r$par[keep]
@@ -1874,8 +1836,12 @@ predict.stantvafit <- function(object, newdata, variables = names(model@code@df)
       if(inherits(object,"stanfit")) {
         array(rep(t(extract(as(object,"stanfit"), parname)[[1]]), each = newdata$N), dim = if(model@code@dim[parname] > 1L) c(newdata$N,model@code@dim[parname],n_samples) else c(newdata$N,n_samples))
       } else {
-        p <- t(if(model@code@dim[parname] > 1L) object$par[sprintf("%s[%d]", parname, seq_len(model@code@dim[parname]))] else object$par[parname])
-        p[rep(1L,newdata$N),,drop=TRUE]
+        if(model@code@dim[parname] > 1L) {
+          p <- object$par[sprintf("%s[%d]", parname, seq_len(model@code@dim[parname]))]
+          t(p)[rep(1L, newdata$N), , drop = FALSE]
+        } else {
+          rep(object$par[parname], newdata$N)
+        }
       }
     } else {
       bt <- fx$inverse_link[[which_formula]]
@@ -1922,7 +1888,14 @@ predict.stantvafit <- function(object, newdata, variables = names(model@code@df)
           r[,,i] <- r[,,i] / rs
         }
       }
-      if(model@code@dim[parname] > 1) aperm(r,c(2,3,1)) else t(r[,,1])
+      if(!inherits(object, "stanfit")) {
+        # Match the point-estimate shapes for parameters without a formula.
+        if(par_dim > 1L) matrix(r, nrow = newdata$N, ncol = par_dim) else as.vector(r)
+      } else if(par_dim > 1L) {
+        aperm(r, c(2, 3, 1))
+      } else {
+        t(matrix(r, nrow = n_samples, ncol = newdata$N))
+      }
     }
   }, simplify = FALSE)
 }
@@ -1943,7 +1916,7 @@ setMethod("predict", "stantvafit", predict.stantvafit)
 
 
 fitted.stantvafit <- function(object, variables = names(object@stanmodel@code@df)) {
-  predict(object, variables)
+  predict(object, variables = variables)
 }
 
 

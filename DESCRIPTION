@@ -15,7 +15,7 @@ Depends:
     rstan,
     R (>= 3.6)
 Imports:
-    dplyr,
+    dplyr (>= 1.1.1),
     readr,
     tidyr,
     methods,

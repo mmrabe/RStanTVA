@@ -11,26 +11,39 @@ NULL
 #'
 #' @param tva_data TVA data for which to calculate the processing rates.
 #' @param tva_model TVA model object.
-#' @param tva_fit Fitted TVA model parameters.
+#' @param tva_fit Point estimates returned by \code{optimizing()} with \code{as_vector = TRUE} (the default). Posterior fits are not supported.
 #'
-#' @return A matrix of processing rates.
+#' @return A matrix of processing rates for shown items in display order, padded with \code{NA} for shorter trials.
 #' @export
 tva_processing_rates <- function(tva_data, tva_model, tva_fit) {
-  calc_v <- Vectorize(tva_model@initializers$calculate_v, intersect(c("nS","S","D"), names(formals(tva_model@initializers$calculate_v))))
-  calc_v_args <- list(nS = rowSums(tva_data$S))
-  for(arg in setdiff(names(formals(tva_model@initializers$calculate_v)), c("pstream__","rng__","nS"))) {
-    if(arg %in% names(tva_data)) {
-      if(is.matrix(tva_data[[arg]])) {
-        calc_v_args[[arg]] <- lapply(seq_len(nrow(tva_data[[arg]])), function(i) tva_data[[arg]][i,])
-      } else {
-        calc_v_args[[arg]] <- tva_data[[arg]]
-      }
-    } else {
-      par_names <- names(tva_fit$par) == arg | startsWith(names(tva_fit$par), paste0(arg,"["))
-      calc_v_args[[arg]] <- tva_fit$par[par_names]
-    }
+  calc <- .tva_trial_function("calculate_v", tva_data, tva_model, tva_fit)
+  nS <- rowSums(tva_data$S)
+  ret <- matrix(NA_real_, nrow(tva_data), max(c(0L, nS)))
+  for(i in seq_len(nrow(tva_data))) ret[i, seq_len(nS[i])] <- calc(i)
+  ret
+}
+
+# Bind the generated function's data and parameter arguments once per call.
+.tva_trial_function <- function(name, tva_data, tva_model, tva_fit,
+                                extra = character()) {
+  fun <- tva_model@initializers[[name]]
+  if(!is.function(fun)) stop("Recreate the model with stantva_model() to use this prediction helper.", call. = FALSE)
+  if(!is.list(tva_fit) || !is.numeric(tva_fit$par)) stop("`tva_fit` must contain a parameter vector from optimizing().", call. = FALSE)
+
+  args <- setdiff(names(formals(fun)), c("pstream__", "base_rng__", extra))
+  data_args <- intersect(args, c("S", "D", "R", "T", "nS"))
+  missing_data <- setdiff(data_args, c(names(tva_data), "nS"))
+  if(length(missing_data)) stop("Missing trial data: ", paste(missing_data, collapse = ", "), call. = FALSE)
+
+  values <- as.list(tva_data[intersect(data_args, names(tva_data))])
+  if("nS" %in% data_args) values$nS <- rowSums(tva_data$S)
+  par_args <- setdiff(args, data_args)
+  values <- c(values, predict.stantvafit(tva_fit, newdata = tva_data,
+                                        variables = par_args, model = tva_model))
+  function(i, ...) {
+    trial <- lapply(values, function(x) if(is.matrix(x)) x[i, ] else x[i])
+    do.call(fun, c(trial, list(...)))
   }
-  t(do.call(calc_v, calc_v_args))
 }
 
 #' Predict expected score
@@ -38,6 +51,7 @@ tva_processing_rates <- function(tva_data, tva_model, tva_fit) {
 #' Computes the expected score based on TVA score probabilities.
 #'
 #' @inheritParams tva_processing_rates
+#' @param scores Scores to include in the expectation.
 #'
 #' @return Numeric vector of expected scores.
 #' @export
@@ -49,29 +63,41 @@ tva_predict_score <- function(tva_data, tva_model, tva_fit, scores = 1:tva_model
 #'
 #' Compute the expected score for all combinations of \code{tva_data} and \code{Tlist}.
 #'
-#' @param Tlist A list of lists of exposure durations
+#' @param Tlist A list indexed by condition, with numeric exposure durations
+#'   (optionally nested in lists). Use \code{NULL} or an empty vector to skip a condition.
 #' @inheritParams tva_processing_rates
 #'
 #' @return Predicted scores as a data frame
 #'
 #' @export
 tva_predict_score_by_list <- function(Tlist, tva_data, tva_model, tva_fit) {
+  config <- tva_model@code@config
+  predictors <- unique(unlist(lapply(config$formula, function(f) all.vars(f[[3L]]))))
+  if(config$task == "wr") tva_data$D <- 0L * tva_data$S
 
-  # Make a data frame with all the predicted combinations of experimental conditions and theoretical exposure durations
-  tva_data %>%
-    distinct(condition,is_masked,S,D) %>%
+  durations <- lapply(Tlist, function(x) {
+    x <- unlist(x, use.names = FALSE)
+    if(is.null(x)) return(numeric())
+    if(!is.numeric(x)) stop("`Tlist` must contain numeric exposure durations.", call. = FALSE)
+    x
+  })
+  times <- tibble(condition = rep(seq_along(durations), lengths(durations)),
+                  T = as.numeric(unlist(durations, use.names = FALSE)))
+
+  # Keep the model covariates when constructing hypothetical trials.
+  predicted <- tva_data %>%
+    select(dplyr::all_of(unique(c("condition", "is_masked", "S", "D", setdiff(predictors, "T"))))) %>%
+    dplyr::distinct() %>%
     mutate(
-      nS = rowSums(S),   # Number of stimuli
-      nD = rowSums(D),   # Number of distractors
-      sS = apply(S, 1, paste0, collapse=""),   # String with location of stimuli (1 = present, 0 = absent)
-      sD = apply(D, 1, paste0, collapse=""),   # String with location of distractors (1 = present, 0 = absent)
-      Display = sprintf("%dT%dD", nS-nD, nD)  # Label "xTyD" where where x is the number of targets and y is the number of distractors
+      nS = rowSums(.data$S),
+      nD = rowSums(.data$D),
+      Display = sprintf("%dT%dD", .data$nS - .data$nD, .data$nD)
     ) %>%
-    inner_join(tibble(condition = seq_along(Tlist), T = Tlist) %>% unnest(T), by = join_by(condition)) %>% unnest(T) %>%  # Make a tibble with the exposure durations for each experimental condition specified in Tlist--a list (conditions) of lists (exposure durations).
-    group_by(condition,is_masked) %>% rowwise() %>%	## TODO: Do we need this line?
-    mutate(score=tva_predict_score(cur_data_all(), tva_model=tva_model, tva_fit=tva_fit)) %>%
-    group_by(condition,is_masked,Display,T) %>%
-    summarise(score = mean(score))
+    dplyr::inner_join(times, by = "condition", relationship = "many-to-many")
+  predicted$score <- tva_predict_score(predicted, tva_model, tva_fit)
+  predicted %>%
+    group_by(.data$condition, .data$is_masked, .data$Display, .data$T) %>%
+    summarize(score = mean(.data$score), .groups = "drop")
 }
 
 #' Flatten matrix columns
@@ -89,8 +115,6 @@ flatten_matrix_col <- function(mat, collapse = ",", na_string = "") {
   apply(mat, 1, paste, collapse = collapse)
 }
 
-.to_list_of_row_vectors <- function(x) lapply(seq_len(nrow(x)), function(i) as.matrix(x)[i,,drop=TRUE])
-
 #' Compute score probabilities
 #'
 #' Calculates the probability of observing specific scores.
@@ -102,21 +126,9 @@ flatten_matrix_col <- function(mat, collapse = ",", na_string = "") {
 #' @return Matrix of probabilities (or log-probabilities).
 #' @export
 tva_score_prob <- function(tva_data, tva_model, tva_fit, score = 0:ncol(tva_data$S), log_p = FALSE) {
-  v <- tva_processing_rates(tva_data, tva_model, tva_fit)
-  pred_score <- Vectorize(tva_model@initializers$tva_pr_score_log, c("S","D","t","v","K_args","t0_args"))
-  pars_by_trial <- predict.stantvafit(object = tva_fit, newdata = tva_data, model = tva_model)
-  ret <- do.call(cbind, lapply(score, function(score) {
-    pred_score(
-      S = .to_list_of_row_vectors(tva_data$S),
-      D = .to_list_of_row_vectors(tva_data$D),
-      t = if(tva_model@code@config$t0_mode == "constant") tva_data$T - pars_by_trial$t0 else tva_data$T,
-      v = .to_list_of_row_vectors(v),
-      score = score,
-      K_args = .to_list_of_row_vectors(bind_cols(pars_by_trial[list("bernoulli" = "K", "free" = "pK", "betabinomial" = c("aK","bK"), "binomial" = "pK", "hypergeometric" = c("gK","bK"), "probit" = c("mK","sK"))[[tva_model@code@config$K_mode]]])),
-      t0_args = .to_list_of_row_vectors(bind_cols(pars_by_trial[list("constant" = "t0", "gaussian" = c("mu0","sigma0"), "exponential" = "mu0")[[tva_model@code@config$t0_mode]]]))
-    )
-  }))
-  colnames(ret) <- sprintf("score=%d",score)
+  calc <- .tva_trial_function("score_log_single", tva_data, tva_model, tva_fit, extra = "score")
+  ret <- matrix(NA_real_, nrow(tva_data), length(score), dimnames = list(NULL, sprintf("score=%d", score)))
+  for(i in seq_len(nrow(tva_data))) ret[i, ] <- vapply(score, function(s) calc(i, score = s), numeric(1))
   if(!isTRUE(log_p)) exp(ret) else ret
 }
 
@@ -130,18 +142,11 @@ tva_score_prob <- function(tva_data, tva_model, tva_fit, score = 0:ncol(tva_data
 #' @return Matrix of simulated responses.
 #' @export
 tva_simulate_response <- function(tva_data, tva_model, tva_fit, seed = sample.int(.Machine$integer.max, 1)) {
-  sim_trial <- Vectorize(tva_model@initializers$tva_pr_rng, intersect(c("S","D","t","v","K_args","t0_args"), names(formals(tva_model@initializers$tva_pr_rng))))
-  v <- tva_processing_rates(tva_data, tva_model, tva_fit)
-  pars_by_trial <- predict.stantvafit(object = tva_fit, newdata = tva_data, model = tva_model)
-  t(sim_trial(
-    S = .to_list_of_row_vectors(tva_data$S),
-    D = .to_list_of_row_vectors(tva_data$D),
-    t = if(tva_model@code@config$t0_mode == "constant") tva_data$T - pars_by_trial$t0 else tva_data$T,
-    v = .to_list_of_row_vectors(v),
-    base_rng__ = get_rng(seed),
-    K_args = .to_list_of_row_vectors(bind_cols(pars_by_trial[list("bernoulli" = "K", "free" = "pK", "betabinomial" = c("aK","bK"), "binomial" = "pK", "hypergeometric" = c("gK","bK"), "probit" = c("mK","sK"))[[tva_model@code@config$K_mode]]])),
-    t0_args = .to_list_of_row_vectors(bind_cols(pars_by_trial[list("constant" = "t0", "gaussian" = c("mu0","sigma0"), "exponential" = "mu0")[[tva_model@code@config$t0_mode]]]))
-  ))
+  calc <- .tva_trial_function("response_single_rng", tva_data, tva_model, tva_fit)
+  rng <- get_rng(seed)
+  ret <- matrix(0L, nrow(tva_data), ncol(tva_data$S))
+  for(i in seq_len(nrow(tva_data))) ret[i, ] <- calc(i, base_rng__ = rng)
+  ret
 }
 
 #' Simulate TVA score
@@ -160,25 +165,15 @@ tva_simulate_score <- function(tva_data, tva_model, tva_fit, seed = sample.int(.
 #'
 #' Computes the probability of a response pattern \code{R}.
 #'
-#' @param R Integer matrix of responses.
+#' The observed response patterns are read from the matrix column \code{tva_data$R}.
 #' @inheritParams tva_processing_rates
 #' @param log_p Logical; return log-probabilities if TRUE.
 #'
 #' @return Numeric vector of probabilities.
 #' @export
 tva_response_prob <- function(tva_data, tva_model, tva_fit, log_p = FALSE) {
-  prob_trial <- Vectorize(tva_model@initializers$tva_pr_log, intersect(c("S","D","R","t","v","K_args","t0_args"), names(formals(tva_model@initializers$tva_pr_log))))
-  v <- tva_processing_rates(tva_data, tva_model, tva_fit)
-  pars_by_trial <- predict.stantvafit(object = tva_fit, newdata = tva_data, model = tva_model)
-  ret <- prob_trial(
-    R = .to_list_of_row_vectors(tva_data$R),
-    S = .to_list_of_row_vectors(tva_data$S),
-    D = .to_list_of_row_vectors(tva_data$D),
-    t = if(tva_model@code@config$t0_mode == "constant") tva_data$T - pars_by_trial$t0 else tva_data$T,
-    v = lapply(seq_len(nrow(v)), function(i) v[i,]),
-    K_args = .to_list_of_row_vectors(bind_cols(pars_by_trial[list("bernoulli" = "K", "free" = "pK", "betabinomial" = c("aK","bK"), "binomial" = "pK", "hypergeometric" = c("gK","bK"), "probit" = c("mK","sK"))[[tva_model@code@config$K_mode]]])),
-    t0_args = .to_list_of_row_vectors(bind_cols(pars_by_trial[list("constant" = "t0", "gaussian" = c("mu0","sigma0"), "exponential" = "mu0")[[tva_model@code@config$t0_mode]]]))
-  )
+  calc <- .tva_trial_function("log_lik_single", tva_data, tva_model, tva_fit)
+  ret <- vapply(seq_len(nrow(tva_data)), calc, numeric(1))
   if(isTRUE(log_p)) ret else exp(ret)
 }
 
@@ -226,30 +221,41 @@ tva_integrate <- function(fun, locations = max(conditions$nS), conditions, T, ..
 
 #' Compute item-level probabilities
 #'
-#' Computes probability of correctly reporting each item.
+#' Computes the marginal probability of reporting each requested target location,
+#' summing over all possible target response patterns. Unshown items and
+#' distractors have probability zero. No observed responses are needed.
+#' The number of response patterns grows exponentially with the number of targets.
 #'
 #' @inheritParams tva_processing_rates
-#' @param item Items to evaluate.
+#' @param item Integer location indices to evaluate.
 #' @param log_p Logical; return log-probabilities if TRUE.
 #'
 #' @return Matrix of probabilities.
 #' @export
 tva_item_prob <- function(tva_data, tva_model, tva_fit, item = seq_len(ncol(tva_data$S)), log_p = FALSE) {
-  prob_trial <- Vectorize(tva_model@initializers$tva_pr_log, intersect(c("S","D","R","t","v","K_args","t0_args"), names(formals(tva_model@initializers$tva_pr_log))))
-  v <- tva_processing_rates(tva_data, tva_model, tva_fit)
-  pars_by_trial <- predict.stantvafit(object = tva_fit, newdata = tva_data, model = tva_model)
-  ret <- vapply(item, function(item) {
-    prob_trial(
-      R = .to_list_of_row_vectors(tva_data$R),
-      S = .to_list_of_row_vectors(tva_data$S),
-      D = .to_list_of_row_vectors(tva_data$D),
-      t = if("t0" %in% names(tva_fit$par)) tva_data$T - pars_by_trial$t0 else tva_data$T,
-      v = .to_list_of_row_vectors(v),
-      K_args = .to_list_of_row_vectors(bind_cols(pars_by_trial[list("bernoulli" = "K", "free" = "pK", "betabinomial" = c("aK","bK"), "binomial" = "pK", "hypergeometric" = c("gK","bK"), "probit" = c("mK","sK"))[[tva_model@code@config$K_mode]]])),
-      t0_args = .to_list_of_row_vectors(bind_cols(pars_by_trial[list("constant" = "t0", "gaussian" = c("mu0","sigma0"), "exponential" = "mu0")[[tva_model@code@config$t0_mode]]]))
-    )
-  }, double(nrow(tva_data)))
-  colnames(ret) <- sprintf("Location %d", item)
+  locations <- ncol(tva_data$S)
+  if(!is.numeric(item) || anyNA(item) || any(!item %in% seq_len(locations))) {
+    stop("`item` must contain valid display location indices.", call. = FALSE)
+  }
+  calc <- .tva_trial_function("log_lik_single", tva_data, tva_model, tva_fit, extra = "R")
+  ret <- matrix(-Inf, nrow(tva_data), length(item), dimnames = list(NULL, sprintf("Location %d", item)))
+  for(i in seq_len(nrow(tva_data))) {
+    targets <- as.logical(tva_data$S[i, ])
+    if(tva_model@code@config$task == "pr") targets <- targets & !tva_data$D[i, ]
+    requested <- targets[item]
+    if(!any(requested)) next
+    patterns <- as.matrix(expand.grid(rep(list(0:1), sum(targets))))
+    reported <- patterns[, match(item[requested], which(targets)), drop = FALSE] == 1L
+    for(j in which(rowSums(reported) > 0L)) {
+      R <- integer(locations)
+      R[targets] <- patterns[j, ]
+      lp <- calc(i, R = R)
+      cols <- which(requested)[reported[j, ]]
+      hi <- pmax(ret[i, cols], lp)
+      lo <- pmin(ret[i, cols], lp)
+      ret[i, cols] <- ifelse(hi == -Inf, -Inf, hi + log1p(exp(lo - hi)))
+    }
+  }
   if(isTRUE(log_p)) ret else exp(ret)
 }
 
@@ -300,4 +306,3 @@ tva_plot_predicted_score <- function(panels, tva_model, tva_fit, scores = 1:tva_
     geom_line(aes(x=.data$T,y=.data$y,color=.data$Display,group=.data$Display)) +
     labs(x = "Exposure duration", y = "Expected score")
 }
-
