@@ -1468,7 +1468,7 @@ init_sampler <- function(model, pdata, seed = 0L) {
     best_init <- list()
     best_init_ll <- -Inf
     for(try_no in seq_len(max_tries)) {
-      p <- constrain_pars(f, rnorm(f@.MISC$stan_fit_instance$num_pars_unconstrained()))
+      p <- rstan::constrain_pars(f, stats::rnorm(f@.MISC$stan_fit_instance$num_pars_unconstrained()))
       initializers <- Filter(function(x) startsWith(x,"init_"), names(model@initializers))
       while(length(initializers) > 0L) {
         for(fn in initializers) {
@@ -1492,12 +1492,16 @@ init_sampler <- function(model, pdata, seed = 0L) {
             }
           }
           if(skipInit) next
-          p[[vn]] <- do.call(model@initializers[[fn]], as.list(z))
-          if(grepl("^b$|^(s|nw)_", vn)) p[[vn]] <- as.array(p[[vn]])
+          if(!vn %in% names(model@code@config$fixed)) {
+            p[[vn]] <- do.call(model@initializers[[fn]], as.list(z))
+            if(grepl("^b$|^(s|nw)_", vn)) p[[vn]] <- as.array(p[[vn]])
+          }
           initializers <- setdiff(initializers, fn)
         }
       }
+      #print(p)
       init_lp <- tryCatch(log_prob(f, unconstrain_pars(f, p), gradient = TRUE), error = function(e) -Inf)
+      #print(init_lp)
       if(is.finite(init_lp) && all(is.finite(attr(init_lp, "gradient")))) {
         if(init_lp > best_init_ll) {
           #message("Better proposal: ",init_lp," > ",best_init_ll)
